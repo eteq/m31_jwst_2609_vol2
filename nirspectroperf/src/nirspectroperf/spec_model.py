@@ -2,7 +2,7 @@
 This module is for generating 1d spectral models. The main goal is to
 do so quickly enough to be part of the inner inference loop.
 """
-__all__ = ['PhoenixModelsDirect', 'PhoenixModelsResampled',
+__all__ = ['FlatSpectrum', 'PhoenixModelsDirect', 'PhoenixModelsResampled',
            'StellarParametersRescaler', 'BlackbodyResMLPModel',
            'SpectrumModelBlackbodyResMLP',
            'supress_multiple_slash_warning']
@@ -82,6 +82,38 @@ class SpectrumModelBase(ABC):
         dnu[0] = dnu[1]
         dnu[-1] = dnu[-2]
         return dnu
+
+
+class FlatSpectrum(SpectrumModelBase):
+    """
+    A simple purely flat spectrum.
+    (constant in fnu of `flambflat` is False, 
+    constant in flam of `flambflat` is True)
+    """
+    def __init__(self, flux0, wave, flambflat=False):
+        self.flux0 = flux0
+        self.wave = wave
+        self.flambflat = flambflat
+
+    @property
+    def wave_microns(self):
+        return self.wave.to_value(u.micron)
+
+    def make_raw_spectrum(self, teff, logg, feh):
+        fraw = np.ones_like(self.wave.value)*self.flux0
+        if self.flambflat:
+            if not hasattr(fraw, 'unit'):
+                fraw = fraw * u.erg/u.s/u.cm**2/u.AA
+            res = fraw.to(u.Jy, u.spectral_density(self.wave))
+            if hasattr(self.flux0, 'unit'):
+                return res.value
+            else:
+                return self.flux0*res.value/np.mean(res.value)
+        else:
+            if hasattr(fraw, 'value'):
+                return fraw.to_value(u.Jy)
+            else:
+                return fraw
 
 
 class PhoenixModelsDirect(SpectrumModelBase):
