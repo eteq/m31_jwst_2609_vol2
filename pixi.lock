@@ -8094,6 +8094,7 @@ packages:
   - numpy
   - scipy
   - astropy
+  - specutils
   - numba
   - numba-cuda
   - papermill

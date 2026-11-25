@@ -5,12 +5,14 @@ evaluation.
 __all__ = ['NIRSpecSlitStarModel']
 
 import math
-from functools import cached_property
 
 import numpy as np
 
 from astropy import units as u
 from astropy import constants as cnst
+
+from specutils import Spectrum
+from specutils.manipulation import FluxConservingResampler
 
 from nirspectroperf.spec_model import PhoenixModelsResampled
 from nirspectroperf.psf import NIRSpecPSF
@@ -18,6 +20,7 @@ from nirspectroperf.wcs import WCSW2P
 from nirspectroperf.build2d import scatter_flux
 
 import cupy as cp
+import specutils
 
 class NIRSpecSlitStarModel:
     """
@@ -29,7 +32,8 @@ class NIRSpecSlitStarModel:
     param_name_to_unit = dict(zip(param_names, param_units))
 
     def __init__(self, spec_model, psf_model, w2p, slit_data_template, 
-                 ra0_deg=None, dec0_deg=None, x_slit0=None, y_slit0=None):
+                 ra0_deg=None, dec0_deg=None, x_slit0=None, y_slit0=None,
+                 to_fnu=True):
         """
         slit_data_template is a 2d array where the nans and dtype will be used 
         to determine the output array shape or something that has a .data 
@@ -44,6 +48,7 @@ class NIRSpecSlitStarModel:
         self.spec_model = spec_model
         self.psf_model = psf_model
         self.w2p = w2p
+        self.to_fnu = to_fnu
 
         if ra0_deg is None:
             if hasattr(slit_data_template, 'source_ra'):
@@ -140,8 +145,10 @@ class NIRSpecSlitStarModel:
     def make_model(self, model_params):
             F0, x_slit_offset, y_slit_offset, v, teff, logg, feh = model_params
     
-            spec = self.spec_model.make_spectrum(teff, logg, feh)
-            fnudnu = spec.flux.value*self.spec_model.dnu_hz
+            specflux = self.spec_model.make_raw_spectrum(teff, logg, feh)
+            if self.to_fnu:
+                specflux = specflux * self.spec_model.wave_microns**2  / cnst.c.to_value(u.micron/u.s)
+            fnudnu = specflux*self.spec_model.dnu_hz
 
             raoff = decoff = 0 # might change in the future as a separate parameter?
             ra = self._ra0_deg + raoff*self._ARCSEC_TO_DEG
@@ -180,3 +187,52 @@ class NIRSpecSlitStarModel:
         unc = cp.asarray(slit_data_unc)
         loglikes = self._NORM_FACTOR - unc - 0.5*((modelfluxc - data)/unc)**2
         return cp.sum(loglikes[cp.isfinite(loglikes)])
+
+
+    def spec1d(self, model_params, slitordata, wcs=None, unc=None, dq=None, nbins=1024, sigwidth_bin_multiple=0.5):
+        """
+        Extract an approximate 1D spectrum from 2d slit data using a specific model parameter set
+
+        Returns spec, nanweightfrac where `spec` is a specutils spectrum and `nanweightfrac` is the fraction of 
+        pixel weight that is missing due to being NaNs.
+        """
+        if wcs is None:
+            wcs = slitordata.meta.wcs
+
+        if hasattr(slitordata, 'data') and hasattr(slitordata, 'meta'):
+            data = slitordata.data
+        else:
+            data = slitordata
+
+        if unc is None and hasattr(slitordata, 'err') and hasattr(slitordata, 'meta'):
+            unc = slitordata.err
+
+        if dq is None and hasattr(slitordata, 'dq') and hasattr(slitordata, 'meta'):
+            dq = slitordata.dq
+
+        y, x = np.indices(data.shape)
+        _, specc = wcs.pixel_to_world(x + model_params[1], y + model_params[2])
+        
+        bin_edges = np.linspace(np.nanmin(specc), np.nanmax(specc), nbins+1)
+        bin_cens = (bin_edges[1:] + bin_edges[:-1]) / 2
+
+        binsep = np.diff(bin_cens).mean().to(u.angstrom)
+        sigwidth = sigwidth_bin_multiple * binsep
+
+        nanspecmsk = np.isfinite(specc)
+        dspec = specc[nanspecmsk] - bin_cens[:,None]
+        weights = np.exp(-0.5*(dspec/sigwidth)**2).value
+        nanweightfrac = np.sum(weights*np.isnan(data[nanspecmsk]), axis=1)/np.sum(weights, axis=1)
+
+        sumflux = np.sum(weights*np.nan_to_num(data[nanspecmsk]), axis=1)/np.sum(weights)
+
+        spec = Spectrum(spectral_axis=bin_cens, flux=model_params[0]*sumflux/np.nansum(sumflux) << (u.count/u.Hz))
+
+        return spec, nanweightfrac
+
+    def model_spec1d(self, model_params, resample_to=None):
+        spec = self.spec_model.make_spectrum(*model_params[-3:])
+        if resample_to is None:
+            return spec
+        else:
+            return FluxConservingResampler()(spec, resample_to)

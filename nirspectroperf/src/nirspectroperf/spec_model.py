@@ -46,17 +46,17 @@ class SpectrumModelBase(ABC):
     @abstractmethod
     def make_raw_spectrum(self, teff, logg, feh):
         """
-        Returns flux for the spectrum in Jy
+        Returns flux for the spectrum in fnu (Jy)
         """
         pass
 
     def make_spectrum(self, teff, logg, feh):
         """
-        Returns a specutils Spectrum1D object with units of microns and Jy
+        Returns a specutils Spectrum1D object with the spectrum
         """
         raw_spectrum = self.make_raw_spectrum(teff, logg, feh)
         return Spectrum(spectral_axis=self.wave_microns << u.micron, 
-                        flux=raw_spectrum << u.count)
+                        flux=raw_spectrum << u.Jy)
 
     def resample_spectrum_to_wave(self, newsax, teff, log, feh, cache=True):
         meandisp = np.mean(np.diff(newsax))  # as a heuristic check for whether newsax is the same
