@@ -20,7 +20,6 @@ from nirspectroperf.wcs import WCSW2P
 from nirspectroperf.build2d import scatter_flux
 
 import cupy as cp
-import specutils
 
 class NIRSpecSlitStarModel:
     """
@@ -159,7 +158,8 @@ class NIRSpecSlitStarModel:
             xslit = self._x_slit0_asec + x_slit_offset
             yslit = self._y_slit0_asec + y_slit_offset
     
-            psf_x, psf_y, psf_flux = self.psf_model.evaluate_psf(xslit, yslit, spec.spectral_axis.mean())
+            psf_x, psf_y, psf_flux = self.psf_model.evaluate_psf(xslit, yslit, 
+                                                                 self.spec_model.wave_microns.mean() << u.micron)
 
             pxperasec = self.psf_model.detector_pixelscale.to_value(u.pixel/u.arcsec)
             psf_x = psf_x + pxperasec * x_slit_offset
