@@ -195,6 +195,7 @@ def scatter_flux(xspec, yspec, spectrum_fnudnu,
     # a detector pixel (the pixel's own half-width) plus half a subpixel (the
     # subpixel's half-width).
     maxpsf = max(float(np.max(np.abs(psf_x))), float(np.max(np.abs(psf_y)))) + 0.5 + 0.5/oversampling
+
     startidxc, nspecc = compute_influence(xspecc, yspecc, float(maxpsf), slittemplate,
                                           check_contiguous=check_contiguous)
 
@@ -205,8 +206,16 @@ def scatter_flux(xspec, yspec, spectrum_fnudnu,
 
     slitarr = np.zeros_like(slittemplate)
     slitarr[np.isnan(slittemplate)] = np.nan
+
+    if isinstance(outslitall, dict):
+        outslitalldct = outslitall
+        outslitall = None
+    else:
+        outslitalldct = None
     if outslitall is None:
         outslitall = cuda.to_device(np.repeat(np.expand_dims(slitarr, axis=-1), kernelspec[-1], axis=-1).astype(np.float32))
+    if outslitalldct is not None:
+        outslitalldct['outslitall'] = outslitall
 
 
     scatter_flux_kernel[kernelspec](xspecc, yspecc, fluxspecc, 
@@ -215,7 +224,9 @@ def scatter_flux(xspec, yspec, spectrum_fnudnu,
                             outslitall, oversampling)
     
     if sum_flux:
-        out = cuda.as_cuda_array(cp.sum(cp.array(outslitall, copy=False), axis=-1))
+        cparr = cp.array(outslitall, copy=False)
+        cpsum = cp.sum(cparr, axis=-1)
+        out = cuda.as_cuda_array(cpsum)
     else:
         out = outslitall
 

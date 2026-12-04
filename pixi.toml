@@ -31,6 +31,7 @@ orthax = ">=0.2.10,<0.3"
 multiprocess = ">=0.70.19,<0.71"
 flit = ">=4.1.0,<5"
 papermill = ">=2.7.0,<3"
+line_profiler = ">=5.1.0,<6"
 
 
 [feature.cpu]
@@ -49,6 +50,8 @@ stpsf = ">=2.1.0, <3"
 astroquery = { git = "https://github.com/astropy/astroquery.git" }
 specutils = ">=2.4.0, <3"
 jaxon = ">=2.0.0, <3"
+scalene = ">=2.4.0, <3"
+pyinstrument = ">=5.1.4, <6"
 
 [feature.cpu.pypi-dependencies]
 numba = ">=0.65.1"

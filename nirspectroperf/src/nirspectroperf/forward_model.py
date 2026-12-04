@@ -141,7 +141,7 @@ class NIRSpecSlitStarModel:
 
     _ARCSEC_TO_DEG = u.arcsec.to(u.deg)
     _CKMS = cnst.c.to_value(param_name_to_unit['v'])
-    def make_model(self, model_params):
+    def make_model(self, model_params, outslitall=None):
             F0, x_slit_offset, y_slit_offset, v, teff, logg, feh = model_params
     
             specflux = self.spec_model.make_raw_spectrum(teff, logg, feh)
@@ -170,7 +170,8 @@ class NIRSpecSlitStarModel:
                                    self.psf_model.oversampling, 
                                    self.slit_data_template, 
                                    sum_flux=True, 
-                                   ret_host_array=False)
+                                   ret_host_array=False,
+                                   outslitall=outslitall)
 
     _NORM_FACTOR = 0.5*math.log(2*math.pi)
     def loglike(self, model_params, slit_data, slit_data_unc):
