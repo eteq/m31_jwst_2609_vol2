@@ -390,6 +390,7 @@ class BlackbodyResMLPModel(eqx.Module):
         # but to match the data, just normalize the same way as the data (divide by the median and half)
         return unscaled/jnp.median(unscaled) * 0.5
 
+
 class SpectrumModelBlackbodyResMLP(SpectrumModelBase):
     def __init__(self, trained_model):
         self._trained_model = trained_model
@@ -403,13 +404,22 @@ class SpectrumModelBlackbodyResMLP(SpectrumModelBase):
     def wave_microns(self):
         return self._trained_model.wave_microns
 
+    
     def make_raw_spectrum(self, teff, logg, feh):
         """
         Returns flux for the spectrum in Jy
         """
-        sparams = jnp.array([teff, logg, feh])
-        uparams = self._trained_model.stellar_parameters_rescaler.rescale_stellar_parameters(sparams)
+        uparams = self._raw_prep(teff, logg, feh, self._trained_model.stellar_parameters_rescaler.rescale_stellar_parameters)
+         #sparams = jnp.array([teff, logg, feh])
+        #uparams = self._trained_model.stellar_parameters_rescaler.rescale_stellar_parameters(sparams)
         return self._jitted_trained_model_call(uparams)
+
+    @staticmethod
+    @jax.jit(static_argnums=3)
+    def _raw_prep(teff, logg, feh, rescaler):
+        sparams = jnp.array([teff, logg, feh])
+        return rescaler(sparams)
+
 
     
     @staticmethod

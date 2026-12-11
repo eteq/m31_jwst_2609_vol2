@@ -47,7 +47,7 @@ class NIRSpecSlitStarModel:
         self.spec_model = spec_model
         self.psf_model = psf_model
         self.w2p = w2p
-        self.to_fnu = to_fnu
+        self.to_fnu = to_fnu # must be True or False when set
         if cache_cudaarrs:
             self.cached_cudaarrs = None
         else:
@@ -104,6 +104,24 @@ class NIRSpecSlitStarModel:
             raise ValueError("slit_data_template must have a 'shape' or 'data' attribute")
 
 
+    # need to update cached elements
+    @property
+    def spec_model(self):
+        return self._spec_model
+    @spec_model.setter
+    def spec_model(self, value):
+        self._spec_model = value
+        self._to_fnu_scaling = value.wave_microns**2  / cnst.c.to_value(u.micron/u.s)
+        self._mean_spec_wave = self.spec_model.wave_microns.mean() << u.micron
+    @property
+    def psf_model(self):
+        return self._psf_model
+    @psf_model.setter
+    def psf_model(self, value):
+        self._psf_model = value
+        self._detpxpspxpas = self.psf_model.detector_pixelscale.to_value(u.pixel/u.arcsec)
+
+
     @classmethod
     def make_from_template(cls, observation_template_dm, slit, nspec=4096):
         allwls = slit.meta.wcs.pixel_to_world(*np.indices(slit.data.shape)[::-1])[1]
@@ -150,7 +168,7 @@ class NIRSpecSlitStarModel:
     
             specflux = self.spec_model.make_raw_spectrum(teff, logg, feh)
             if self.to_fnu:
-                specflux = specflux * self.spec_model.wave_microns**2  / cnst.c.to_value(u.micron/u.s)
+                specflux = specflux * self._to_fnu_scaling
             fnudnu = specflux*self.spec_model.dnu_hz
 
             raoff = decoff = 0 # might change in the future as a separate parameter?
@@ -162,10 +180,9 @@ class NIRSpecSlitStarModel:
             xslit = self._x_slit0_asec + x_slit_offset
             yslit = self._y_slit0_asec + y_slit_offset
     
-            psf_x, psf_y, psf_flux = self.psf_model.evaluate_psf(xslit, yslit, 
-                                                                 self.spec_model.wave_microns.mean() << u.micron)
+            psf_x, psf_y, psf_flux = self.psf_model.evaluate_psf(xslit, yslit, self._mean_spec_wave)
 
-            pxperasec = self.psf_model.detector_pixelscale.to_value(u.pixel/u.arcsec)
+            pxperasec = self._detpxpspxpas
             psf_x = psf_x + pxperasec * x_slit_offset
             psf_y = psf_y + pxperasec * y_slit_offset
 

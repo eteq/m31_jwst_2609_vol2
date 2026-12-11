@@ -202,7 +202,9 @@ def scatter_flux(xspec, yspec, spectrum_fnudnu,
     # can happen out to the largest offset in the PSF on either side, plus half
     # a detector pixel (the pixel's own half-width) plus half a subpixel (the
     # subpixel's half-width).
-    maxpsf = max(float(np.max(np.abs(psf_x))), float(np.max(np.abs(psf_y)))) + 0.5 + 0.5/oversampling
+    xmax = np.max(np.abs(psf_x))
+    ymax = np.max(np.abs(psf_y))
+    maxpsf = max(xmax, ymax) + 0.5 + 0.5/oversampling
 
     startidxc, nspecc = compute_influence(xspecc, yspecc, float(maxpsf), slittemplate,
                                           check_contiguous=check_contiguous,

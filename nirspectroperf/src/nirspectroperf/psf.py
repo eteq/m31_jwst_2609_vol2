@@ -45,25 +45,27 @@ class PSFBase(ABC):
 
     @staticmethod
     def _xyoffconv(xoff, yoff):
-        if not hasattr(xoff, 'unit'):
-            xoff = xoff << u.arcsec
+        """
+        if un-united, assuming arcseconds as a fast path
+        """
+        x0asec = xoff
+        if hasattr(xoff, 'unit'):
+            if xoff.unit.is_equivalent(u.dimensionless_unscaled):
+                x0asec = NIRSpecPSF.msa_slit_width.to_value(u.arcsec) * xoff
+            elif xoff.unit.is_equivalent(u.pixel):
+                raise ValueError('"pixel" is ambiguous for offsets - use dimensionless_unscaled for fraction of slit')
+            else:
+                x0asec = xoff.to_value(u.arcsec)
 
-        if xoff.unit.is_equivalent(u.dimensionless_unscaled):
-            x0asec = NIRSpecPSF.msa_slit_width.to_value(u.arcsec) * xoff
-        elif xoff.unit.is_equivalent(u.pixel):
-            raise ValueError('"pixel" is ambiguous for offsets - use dimensionless_unscaled for fraction of slit')
-        else:
-            x0asec = xoff.to_value(u.arcsec)
+        y0asec = yoff
+        if hasattr(yoff, 'unit'):
+            if yoff.unit.is_equivalent(u.dimensionless_unscaled):
+                y0asec = NIRSpecPSF.msa_slit_width.to_value(u.arcsec) * yoff
+            elif yoff.unit.is_equivalent(u.pixel):
+                raise ValueError('"pixel" is ambiguous for offsets - use dimensionless_unscaled for fraction of slit')
+            else:
+                y0asec = yoff.to_value(u.arcsec)
 
-        if not hasattr(yoff, 'unit'):
-            yoff = yoff << u.arcsec
-
-        if yoff.unit.is_equivalent(u.dimensionless_unscaled):
-            y0asec = NIRSpecPSF.msa_slit_height.to_value(u.arcsec) * yoff
-        elif yoff.unit.is_equivalent(u.pixel):
-            raise ValueError('"pixel" is ambiguous for offsets - use dimensionless_unscaled for fraction of slit')
-        else:
-            y0asec = yoff.to_value(u.arcsec)
 
         return x0asec, y0asec
 
@@ -127,6 +129,7 @@ class NIRSpecPSF(PSFBase):
         If `whichext` is None, return the whole fits file instead
         """
         nrs = self.nirspec_psf
+
         
         x0asec, y0asec = self._xyoffconv(xslitoff, yslitoff)
 
@@ -382,17 +385,24 @@ class NIRSpecPSFINREmulator(PSFBase):
     def xygrid(self):
         return self._xygrid
 
+    @property
+    def fast_dpxpxas(self):
+        if not hasattr(self, '_dpxpxas'):
+            self._dpxpxas = self.detector_pixelscale.to_value(u.pixel/u.arcsec)
+        return self._dpxpxas
+
     def evaluate_psf(self, xslitoff, yslitoff, wavelength):
         if self._jitted_eval is None:
             self._jitted_eval = jax.jit(self._do_eval)
 
-        # might want to cache this for speed somehow but its probably way faster than the eval
         x0asec, y0asec = self._xyoffconv(xslitoff, yslitoff)
-        dpxscale = self.detector_pixelscale.to_value(u.pixel/u.arcsec)
+        dpxscale = self.fast_dpxpxas
         xg = self._xgrid - x0asec*dpxscale
         yg = self._ygrid - y0asec*dpxscale
 
-        return xg, yg, self._jitted_eval(xslitoff, yslitoff, wavelength)
+        psf = self._jitted_eval(xslitoff, yslitoff, wavelength)
+
+        return xg, yg, psf
 
     def _do_eval(self, xslitoff, yslitoff, wavelength):
         # we currently ignore wavelength since the variation is basically nil

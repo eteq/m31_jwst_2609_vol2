@@ -89,22 +89,18 @@ class ChebyshevW2P(W2P):
     @staticmethod
     def to_cheb_domain(v, domaininfo):
         scale, offset = domaininfo
-        ud = (v - offset)/scale # [0, 1]
-        return ud*2 - 1
+        return _to_cheb(v, scale, offset)
 
     @staticmethod
     def from_cheb_domain(d, domaininfo):
         scale, offset = domaininfo
-        ud = (d + 1) / 2
-        return ud*scale + offset
-
+        return _from_cheb(d, scale, offset)
+        
     def evaluate_wcs_values(self, ra, dec, wave):
         rad = self.to_cheb_domain(ra, self.domain_infos[0])
         decd = self.to_cheb_domain(dec, self.domain_infos[1])
         waved = self.to_cheb_domain(wave, self.domain_infos[2])
-        with jax.default_matmul_precision(self.matmul_precision):
-            rad, decd, waved = jnp.broadcast_arrays(rad, decd, waved)
-            return _cheb_approx(rad, decd, waved, self.degs, self.chebcoeffs)
+        return _cheb_approx_combined(rad, decd, waved, self.degs, self.chebcoeffs, self.matmul_precision)
 
 @jax.jit(static_argnums=3)
 def _cheb_approx(x, y, z, degs, coeffs):
@@ -113,3 +109,21 @@ def _cheb_approx(x, y, z, degs, coeffs):
 
     vandermat = orthax.chebyshev.chebvander3d(x, y, z, degs)
     return (vandermat @ coeffs).T
+
+
+@jax.jit(static_argnums=[3, 5])
+def _cheb_approx_combined(rad, decd, waved, degs, coeffs, prec):
+    with jax.default_matmul_precision(prec):
+        x, y, z = jnp.broadcast_arrays(rad, decd, waved)
+        return _cheb_approx(x, y, z, degs, coeffs)
+
+
+@jax.jit(static_argnums=[1, 2])
+def _to_cheb(v, scale, offset):
+    ud = (v - offset)/scale # [0, 1]
+    return ud*2 - 1
+
+@jax.jit(static_argnums=[1, 2])
+def _from_cheb(d, scale, offset):
+    ud = (d + 1) / 2
+    return ud*scale + offset
