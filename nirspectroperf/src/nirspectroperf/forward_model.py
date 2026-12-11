@@ -17,7 +17,7 @@ from specutils.manipulation import FluxConservingResampler
 from nirspectroperf.spec_model import PhoenixModelsResampled
 from nirspectroperf.psf import NIRSpecPSF
 from nirspectroperf.wcs import WCSW2P
-from nirspectroperf.build2d import scatter_flux
+from nirspectroperf.build2d import scatter_flux, make_compute_influence_arrs
 
 import cupy as cp
 
@@ -32,7 +32,7 @@ class NIRSpecSlitStarModel:
 
     def __init__(self, spec_model, psf_model, w2p, slit_data_template, 
                  ra0_deg=None, dec0_deg=None, x_slit0=None, y_slit0=None,
-                 to_fnu=True):
+                 to_fnu=True, cache_cudaarrs=True):
         """
         slit_data_template is a 2d array where the nans and dtype will be used 
         to determine the output array shape or something that has a .data 
@@ -48,6 +48,10 @@ class NIRSpecSlitStarModel:
         self.psf_model = psf_model
         self.w2p = w2p
         self.to_fnu = to_fnu
+        if cache_cudaarrs:
+            self.cached_cudaarrs = None
+        else:
+            self.cached_cudaarrs = False
 
         if ra0_deg is None:
             if hasattr(slit_data_template, 'source_ra'):
@@ -141,7 +145,7 @@ class NIRSpecSlitStarModel:
 
     _ARCSEC_TO_DEG = u.arcsec.to(u.deg)
     _CKMS = cnst.c.to_value(param_name_to_unit['v'])
-    def make_model(self, model_params, outslitall=None):
+    def make_model(self, model_params):
             F0, x_slit_offset, y_slit_offset, v, teff, logg, feh = model_params
     
             specflux = self.spec_model.make_raw_spectrum(teff, logg, feh)
@@ -165,13 +169,33 @@ class NIRSpecSlitStarModel:
             psf_x = psf_x + pxperasec * x_slit_offset
             psf_y = psf_y + pxperasec * y_slit_offset
 
-            return scatter_flux(xspec, yspec, F0*fnudnu, 
-                                   psf_x, psf_y, psf_flux, 
-                                   self.psf_model.oversampling, 
-                                   self.slit_data_template, 
-                                   sum_flux=True, 
-                                   ret_host_array=False,
-                                   outslitall=outslitall)
+            if self.cached_cudaarrs is False:
+                return scatter_flux(xspec, yspec, F0*fnudnu, 
+                                    psf_x, psf_y, psf_flux, 
+                                    self.psf_model.oversampling, 
+                                    self.slit_data_template, 
+                                    sum_flux=True,
+                                    check_contiguous=True)
+            else:
+                if self.cached_cudaarrs is None:
+                    res = scatter_flux(xspec, yspec, F0*fnudnu, 
+                                    psf_x, psf_y, psf_flux, 
+                                    self.psf_model.oversampling, 
+                                    self.slit_data_template, 
+                                    sum_flux=False,
+                                    check_contiguous=True)
+
+                    self.cached_cudaarrs = (res, make_compute_influence_arrs(self.slit_data_template))
+
+                #self.cached_cudaarrs[-1][-1][:] = 0  # this is unnecessary if check_contiguous=False, because its not read, but if that's changed below we need to reset the result to zero
+                return scatter_flux(xspec, yspec, F0*fnudnu, 
+                                    psf_x, psf_y, psf_flux, 
+                                    self.psf_model.oversampling, 
+                                    self.slit_data_template, 
+                                    outslitall=self.cached_cudaarrs[0],
+                                    sum_flux=True,
+                                    check_contiguous=False,
+                                    compute_influence_arrs=self.cached_cudaarrs[1])
 
     _NORM_FACTOR = 0.5*math.log(2*math.pi)
     def loglike(self, model_params, slit_data, slit_data_unc):

@@ -127,8 +127,13 @@ def compute_influence_kernel(xspec, yspec, startidx, nspec, maxpsf, noncontig):
     if count > 0 and lastidxi - startidxi + 1 != count:
         noncontig[0] = 1
 
+def make_compute_influence_arrs(slittemplate):
+    startidxc = cuda.device_array(slittemplate.shape, dtype=np.int32)
+    nspecc = cuda.device_array(slittemplate.shape, dtype=np.int32)
+    noncontigc = cuda.to_device(np.zeros(1, dtype=np.int32))
+    return startidxc, nspecc, noncontigc
 
-def compute_influence(xspec, yspec, maxpsf, slittemplate, check_contiguous=True):
+def compute_influence(xspec, yspec, maxpsf, slittemplate, check_contiguous=True, arrs=None):
     """
     Computes where the spectrum influences the slit image, assuming a maximum
     PSF size of maxpsf.
@@ -141,15 +146,17 @@ def compute_influence(xspec, yspec, maxpsf, slittemplate, check_contiguous=True)
     influencing any pixel are not a contiguous run of indices (which
     `scatter_flux_kernel` assumes).  This requires a small device-to-host copy
     and synchronization, so it can be turned off for performance if needed.
+
+    ``arrs`` can be used to pass preallocated device arrays for `startidx`, `nspecc`, and `noncontig`.
     """
     kernelspec_influence = (slittemplate.shape[1], slittemplate.shape[0])
 
     xspecc = to_cuda_array_if_needed(xspec)
     yspecc = to_cuda_array_if_needed(yspec)
 
-    startidxc = cuda.device_array(slittemplate.shape, dtype=np.int32)
-    nspecc = cuda.device_array(slittemplate.shape, dtype=np.int32)
-    noncontigc = cuda.to_device(np.zeros(1, dtype=np.int32))
+    if arrs is None:
+        arrs = make_compute_influence_arrs(slittemplate)
+    startidxc, nspecc, noncontigc = arrs
 
     compute_influence_kernel[kernelspec_influence](xspecc, yspecc, startidxc, nspecc, maxpsf, noncontigc)
 
@@ -172,14 +179,15 @@ def scatter_flux(xspec, yspec, spectrum_fnudnu,
                  oversampling, 
                  slittemplate, 
                  sum_flux=True, 
-                 ret_host_array=False,
                  outslitall=None,
-                 check_contiguous=True):
+                 check_contiguous=True,
+                 compute_influence_arrs=None,
+                 pad_longest_stetch=0):
     """
     This function takes host-side arrays, and converts them into a form the GPU can use.
 
-    ``check_contiguous`` is passed to `compute_influence`; set it to False to
-    skip the (small) cost of verifying the contiguity assumption.
+    ``check_contiguous`` and ``compute_influence_arrs`` are passed to `compute_influence` -
+    see the relevant docstring for details.
     """
     import cupy as cp
     xspecc = to_cuda_array_if_needed(xspec)
@@ -197,26 +205,19 @@ def scatter_flux(xspec, yspec, spectrum_fnudnu,
     maxpsf = max(float(np.max(np.abs(psf_x))), float(np.max(np.abs(psf_y)))) + 0.5 + 0.5/oversampling
 
     startidxc, nspecc = compute_influence(xspecc, yspecc, float(maxpsf), slittemplate,
-                                          check_contiguous=check_contiguous)
+                                          check_contiguous=check_contiguous,
+                                          arrs=compute_influence_arrs)
 
     longest_stretch = int(cp.array(nspecc, copy=False).max())
-    longest_stretch32 = math.ceil(longest_stretch / 32) * 32   
+    longest_stretch32 = math.ceil(longest_stretch / 32 + pad_longest_stetch) * 32   
     assert longest_stretch32 <= 1024, f'Only 1024 threads per block, but longest stretch is {longest_stretch}'
     kernelspec = (slittemplate.shape[::-1], longest_stretch32)
 
     slitarr = np.zeros_like(slittemplate)
     slitarr[np.isnan(slittemplate)] = np.nan
 
-    if isinstance(outslitall, dict):
-        outslitalldct = outslitall
-        outslitall = None
-    else:
-        outslitalldct = None
     if outslitall is None:
         outslitall = cuda.to_device(np.repeat(np.expand_dims(slitarr, axis=-1), kernelspec[-1], axis=-1).astype(np.float32))
-    if outslitalldct is not None:
-        outslitalldct['outslitall'] = outslitall
-
 
     scatter_flux_kernel[kernelspec](xspecc, yspecc, fluxspecc, 
                             psf_xc, psf_yc, psf_fluxc,
@@ -231,7 +232,4 @@ def scatter_flux(xspec, yspec, spectrum_fnudnu,
         out = outslitall
 
 
-    if ret_host_array:
-        return out.copy_to_host()
-    else:
-        return out
+    return out
